@@ -30,13 +30,13 @@ rand = "0.10"
 ureq = "3.1.4"
 futures = "0.3.31"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-zbus = "5.12"
-ashpd = { version = "0.13", features = ["gtk4", "background", "notification"] }
+zbus = "6"
+ashpd = { version = "0.14", features = ["gtk4", "background", "notification"] }
 gdk-pixbuf = "0.22"
 async-channel = "2.5.0"
 relm4-macros = { version = "0.11.0", features = [], default-features = false }
 ksni = "0.3.3"
 pulldown-cmark = "0.13.0"
-oo7 = "0.6"
+oo7 = "0.7"
 url = "2.4"
 subtle = "2.6"
