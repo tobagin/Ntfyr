@@ -4,17 +4,17 @@ using Adw 1;
 menu subscription_menu {
   section {
     item {
+      label: _("_Clear all notifications");
+      action: "win.clear-notifications";
+    }
+
+    item {
       label: _("_Subscription Info");
       action: "win.show-subscription-info";
     }
   }
 
   section {
-    item {
-      label: _("_Clear all notifications");
-      action: "win.clear-notifications";
-    }
-
     item {
       label: _("_Unsubscribe");
       action: "win.unsubscribe";

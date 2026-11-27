@@ -377,6 +377,31 @@ impl NtfyrWindow {
             return;
         };
 
+        let topic_label = sub.display_name();
+        let this = self.clone();
+        let dialog = adw::AlertDialog::builder()
+            .heading(gettext("Unsubscribe from Topic?"))
+            .body(
+                gettext(
+                    "Are you sure you want to unsubscribe from {}?\n\nAll saved notifications and settings for this topic will be removed.",
+                )
+                .replacen("{}", &topic_label, 1),
+            )
+            .build();
+        dialog.add_response("cancel", &gettext("Cancel"));
+        dialog.add_response("unsubscribe", &gettext("Unsubscribe"));
+        dialog.set_response_appearance("unsubscribe", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+
+        dialog.choose(Some(self), gio::Cancellable::NONE, move |result| {
+            if result == "unsubscribe" {
+                this.perform_unsubscribe(sub);
+            }
+        });
+    }
+
+    fn perform_unsubscribe(&self, sub: Subscription) {
         let this = self.clone();
         self.error_boundary().spawn(async move {
             if let Err(e) = this
