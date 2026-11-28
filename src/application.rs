@@ -87,11 +87,23 @@ fn parse_ntfy_deep_link(value: &str) -> Result<NtfyDeepLink, String> {
     }
 
     let scheme = if secure { "https" } else { "http" };
-    let default_port = if secure { 443 } else { 80 };
-    let server = match parsed.port() {
-        Some(port) if port != default_port => format!("{scheme}://{host}:{port}"),
-        _ => format!("{scheme}://{host}"),
+    let authority = match parsed.port() {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
     };
+    // Parse as HTTP(S) to normalize the host and remove default ports.
+    let canonical = url::Url::parse(&authority)
+        .map_err(|_| "ntfy URI contains an invalid server".to_string())?;
+    if canonical.host().is_none()
+        || !canonical.username().is_empty()
+        || canonical.password().is_some()
+        || canonical.path() != "/"
+        || canonical.query().is_some()
+        || canonical.fragment().is_some()
+    {
+        return Err("ntfy URI contains an invalid server".to_string());
+    }
+    let server = canonical.origin().ascii_serialization();
 
     Ok(NtfyDeepLink {
         server,
@@ -348,7 +360,7 @@ mod imp {
                             }
                         });
                     }
-                    Err(e) => warn!(uri = %uri, error = %e, "ignoring invalid ntfy deep link"),
+                    Err(e) => warn!(error = %e, "ignoring invalid ntfy deep link"),
                 }
                 return glib::ExitCode::SUCCESS;
             }
@@ -843,6 +855,20 @@ mod deep_link_tests {
     }
 
     #[test]
+    fn normalizes_server_identity() {
+        for (uri, expected) in [
+            ("ntfy://EXAMPLE.COM/topic", "https://example.com"),
+            ("NTFY://EXAMPLE.COM:443/topic", "https://example.com"),
+            ("ntfy://EXAMPLE.COM:8443/topic", "https://example.com:8443"),
+            ("ntfy://EXAMPLE.COM:80/topic?secure=false", "http://example.com"),
+            ("ntfy://EXAMPLE.COM:8080/topic?secure=false", "http://example.com:8080"),
+            ("ntfy://[::1]:8443/topic", "https://[::1]:8443"),
+        ] {
+            assert_eq!(parse_ntfy_deep_link(uri).unwrap().server, expected);
+        }
+    }
+
+    #[test]
     fn rejects_invalid_ntfy_links() {
         for value in [
             "https://example.com/mytopic",
@@ -850,6 +876,7 @@ mod deep_link_tests {
             "ntfy://example.com",
             "ntfy://example.com/a/b",
             "ntfy://user@example.com/mytopic",
+            "ntfy://user:password@example.com/mytopic",
             "ntfy://example.com/bad%2Ftopic",
         ] {
             assert!(
