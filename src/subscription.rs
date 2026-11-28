@@ -111,9 +111,12 @@ glib::wrapper! {
 }
 
 impl Subscription {
-    pub fn new(client: ntfy_daemon::SubscriptionHandle) -> Self {
+    pub fn new(client: ntfy_daemon::SubscriptionHandle, model: &models::Subscription) -> Self {
         let this: Self = glib::Object::builder().build();
         let imp = this.imp();
+        // Publish identity before the wrapper can be appended to the UI model.
+        imp.server.replace(model.server.clone());
+        imp.topic.replace(model.topic.clone());
         if let Err(_) = imp.client.set(client) {
             panic!();
         };
