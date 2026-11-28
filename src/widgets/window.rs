@@ -1187,6 +1187,9 @@ impl NtfyrWindow {
         topic: String,
         display_name: Option<String>,
     ) {
+        if self.is_locked() {
+            return;
+        }
         let settings = gio::Settings::new(crate::config::APP_ID);
 
         // Make sure the target server has a visible section in the sidebar.
@@ -1386,6 +1389,14 @@ impl NtfyrWindow {
                 }
             }
         });
+    }
+
+    pub fn is_locked(&self) -> bool {
+        let imp = self.imp();
+        imp.main_stack
+            .visible_child()
+            .map(|w| w == *imp.lock_view)
+            .unwrap_or(false)
     }
 
     pub fn lock_app(&self) {
