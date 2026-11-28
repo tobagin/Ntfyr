@@ -13,10 +13,11 @@ Ein nativer [ntfy.sh](https://ntfy.sh/)-Client für den GNOME-Desktop. Entwickel
 
 </div>
 
-## Aktuelles Release: 0.8.0
+## Aktuelles Release: 0.9.0
 
 Auszug der neuesten Änderungen (vollständige Historie in [CHANGELOG.md](CHANGELOG.md)):
 
+- **0.9.0 — Funktionsrelease** — native Unterstützung für `ntfy://`-Deep-Links (mit Bestätigungsdialog, HTTP-Warnung und App-Sperre-Schutz), getrennte Menüposition mit Bestätigungsdialog beim Abbestellen sowie aktualisierte Rust-Abhängigkeiten (`ashpd 0.14`, `oo7 0.7`, `rusqlite 0.43`, `zbus 6`).
 - **0.8.0 — Funktionsrelease** — Anmeldung an einem Server mit einem ntfy-Zugriffstoken statt Benutzername und Passwort; Flatpak-Builds nutzen nun die GNOME-51-Laufzeit.
 - **0.7.2 — Fehlerbehebung** — Unified Inbox beachtet nun die Sortierreihenfolge „Absteigend sortieren“.
 - **0.7.1 — Fehlerbehebung** — als Markdown gesendete Benachrichtigungen werden nun gerendert (erkannt über den Content-Type der Nachricht).

@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-11-28
+
+### ✨ Added
+
+- **`ntfy://` deep-link support (PR #29 by @simontuckwell)**: Ntfyr now registers as an `x-scheme-handler/ntfy` desktop handler for `ntfy://host/topic` links, including `display=` names, `secure=false`, custom ports, and IPv6 hosts. Opening a link prompts with a confirmation dialog (with an explicit security warning for plain HTTP), respects App Lock, reuses matching existing server identities/accounts, and makes repeated links idempotent.
+
+### 🐛 Fixed
+
+- **Safer topic unsubscribe (issue #30)**: Moved **Unsubscribe** into its own separated section at the bottom of the subscription menu away from **Clear all notifications**, and added a destructive confirmation dialog before unsubscribing to prevent accidental taps.
+
+### 🔧 Changed
+
+- **Dependencies**: Major bumps for `ashpd 0.13→0.14`, `oo7 0.6→0.7`, `rusqlite 0.40→0.43`, and `zbus 5.12→6`, plus `cargo update` across the workspace (`gtk4 0.11.5`, `libadwaita 0.9.2`, `tokio 1.54.1`, `reqwest 0.13.5`, `ureq 3.5.2`, `ksni 0.3.8`, `pulldown-cmark 0.13.6`, and others) and regenerated Flatpak `cargo-sources.json`.
+
 ## [0.8.0] - 2026-10-01
 
 ### ✨ Added

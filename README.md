@@ -13,9 +13,9 @@ A native ntfy.sh client for the GNOME Desktop.
 
 </div>
 
-## 🎉 Version 0.8.0
+## 🎉 Version 0.9.0
 
-**Ntfyr 0.8.0** adds ntfy access token authentication and moves to the GNOME 51 runtime, on top of 0.7.2's unified inbox sort fix and 0.7.1's Markdown rendering.
+**Ntfyr 0.9.0** adds native `ntfy://` deep-link support, adds confirmation and safer menu placement for unsubscribing, and updates the Rust dependency stack.
 
 ### ✨ Key Features
 
@@ -28,11 +28,16 @@ A native ntfy.sh client for the GNOME Desktop.
 - **🧩 Multiple Servers**: Group subscriptions by server for better organizational.
 - **🛡️ Privacy Focused**: Full support for self-hosted instances.
 
-### 🆕 What's New in 0.8.0
+### 🆕 What's New in 0.9.0
+
+- **`ntfy://` deep-link support**: Open standard `ntfy://host/topic` links directly in Ntfyr (including `display=` names, custom ports, and `secure=false` warnings) with confirmation and App Lock protection.
+- **Safer unsubscribe**: Separated **Unsubscribe** from **Clear all notifications** in the subscription menu and added a confirmation dialog.
+- **Dependency updates**: Updated Rust dependencies, including `ashpd 0.14`, `oo7 0.7`, `rusqlite 0.43`, and `zbus 6`.
+
+### Also in 0.8.0
 
 - **Access token authentication**: Sign in to a server with an ntfy access token instead of a username and password.
 - **GNOME 51 runtime**: Flatpak builds now target the GNOME 51 platform.
-- **Dependency updates**: Updated Rust dependencies, including aes-gcm, rusqlite, sha2, and base64.
 
 ### Also in 0.7.2
 

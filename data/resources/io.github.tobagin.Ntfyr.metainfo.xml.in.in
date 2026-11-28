@@ -52,6 +52,16 @@
 
   <content_rating type="oars-1.0" />
   <releases>
+    <release version="0.9.0" date="2026-11-28">
+      <description>
+        <p>Feature release.</p>
+        <ul>
+          <li>Added native ntfy:// deep-link support with confirmation dialogs, HTTP security warnings, App Lock protection, and automatic reuse of existing server accounts.</li>
+          <li>Moved Unsubscribe into a separated menu section and added a confirmation dialog to prevent accidental topic removals.</li>
+          <li>Updated Rust dependencies including ashpd 0.14, oo7 0.7, rusqlite 0.43, and zbus 6.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.0" date="2026-10-01">
       <description>
         <p>✨ Feature release.</p>

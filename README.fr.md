@@ -13,10 +13,11 @@ Client natif [ntfy.sh](https://ntfy.sh/) pour le bureau GNOME. Développé en Ru
 
 </div>
 
-## Dernière version : 0.8.0
+## Dernière version : 0.9.0
 
 Points récents (historique complet dans [CHANGELOG.md](CHANGELOG.md)) :
 
+- **0.9.0 — version fonctionnelle** — prise en charge native des liens profonds `ntfy://` (avec dialogue de confirmation, avertissement HTTP et respect du verrou applicatif), séparation et confirmation avant désabonnement, et mise à jour des dépendances Rust (`ashpd 0.14`, `oo7 0.7`, `rusqlite 0.43`, `zbus 6`).
 - **0.8.0 — version fonctionnelle** — connectez-vous à un serveur avec un jeton d’accès ntfy au lieu d’un nom d’utilisateur et d’un mot de passe ; les builds Flatpak utilisent désormais l’environnement d’exécution GNOME 51.
 - **0.7.2 — correction de bogues** — la boîte de réception unifiée respecte désormais le tri décroissant.
 - **0.7.1 — correction de bogues** — les notifications envoyées en Markdown sont désormais rendues (détectées via le type de contenu du message).
