@@ -22,6 +22,12 @@ use std::sync::{
 // Unlock feature
 use crate::widgets::NtfyrWindow;
 
+fn has_ntfy_scheme(value: &str) -> bool {
+    value
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("ntfy://"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NtfyDeepLink {
     server: String,
@@ -268,7 +274,7 @@ mod imp {
                 .iter()
                 .skip(1)
                 .filter_map(|arg| arg.to_str())
-                .find(|arg| arg.starts_with("ntfy://"))
+                .find(|arg| has_ntfy_scheme(arg))
                 .map(str::to_owned);
             let app = self.obj();
 
@@ -296,6 +302,9 @@ mod imp {
                 match parse_ntfy_deep_link(&uri) {
                     Ok(link) => {
                         let parent = app.main_window();
+                        if parent.is_locked() {
+                            return glib::ExitCode::SUCCESS;
+                        }
                         let mut body = format!(
                             "{} {}\n{} {}",
                             gettext("Server:"),
@@ -326,8 +335,11 @@ mod imp {
                         dialog.set_close_response("cancel");
 
                         glib::MainContext::default().spawn_local(async move {
+                            if parent.is_locked() {
+                                return;
+                            }
                             let response = dialog.choose_future(Some(&parent)).await;
-                            if response == "subscribe" {
+                            if response == "subscribe" && !parent.is_locked() {
                                 parent.subscribe_from_deep_link(
                                     link.server,
                                     link.topic,
@@ -789,6 +801,21 @@ impl Default for NtfyrApplication {
 #[cfg(test)]
 mod deep_link_tests {
     use super::*;
+
+    #[test]
+    fn accepts_case_insensitive_ntfy_schemes() {
+        for uri in [
+            "ntfy://example.com/topic",
+            "NTFY://example.com/topic",
+            "NtFy://example.com/topic",
+        ] {
+            assert!(has_ntfy_scheme(uri));
+            assert_eq!(parse_ntfy_deep_link(uri).unwrap().topic, "topic");
+        }
+        assert!(!has_ntfy_scheme("https://example.com/topic"));
+        assert!(!has_ntfy_scheme("ntfy:"));
+        assert!(!has_ntfy_scheme("éééé"));
+    }
 
     #[test]
     fn parses_standard_ntfy_links() {
