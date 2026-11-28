@@ -18,6 +18,34 @@ use crate::subscription::Subscription;
 use crate::widgets::*;
 use anyhow::Result;
 
+// Compare only HTTP(S) origins; do not collapse distinct base paths or credentials.
+fn equivalent_deep_link_server(candidate: &str, canonical: &str) -> bool {
+    let Ok(url) = url::Url::parse(candidate) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.origin().ascii_serialization() == canonical
+}
+
+#[cfg(test)]
+mod deep_link_identity_tests {
+    use super::equivalent_deep_link_server;
+
+    #[test]
+    fn matches_existing_origin_aliases() {
+        assert!(equivalent_deep_link_server("https://EXAMPLE.COM:443", "https://example.com"));
+        assert!(equivalent_deep_link_server("http://example.com:80/", "http://example.com"));
+        assert!(!equivalent_deep_link_server("http://example.com", "https://example.com"));
+        assert!(!equivalent_deep_link_server("https://example.com:8443", "https://example.com"));
+        assert!(!equivalent_deep_link_server("https://example.com/base", "https://example.com"));
+    }
+}
+
 mod imp {
     use super::*;
 
@@ -1190,6 +1218,67 @@ impl NtfyrWindow {
         if self.is_locked() {
             return;
         }
+        let this = self.clone();
+        self.error_boundary().spawn(async move {
+            // Restore persisted subscriptions before looking for equivalent identities,
+            // including when the link arrives during a cold start.
+            this.notifier().watch_subscribed().await?;
+            let mut matching_topics = Vec::new();
+            let mut matching_servers = Vec::new();
+            for handle in this.notifier().list_subscriptions().await? {
+                let model = handle.model().await;
+                if equivalent_deep_link_server(&model.server, &server) {
+                    if model.topic == topic {
+                        matching_topics.push(model.server.clone());
+                    }
+                    matching_servers.push(model.server);
+                }
+            }
+            let accounts = this.notifier().list_accounts().await?;
+            let matching_accounts = accounts
+                .into_iter()
+                .map(|account| account.server)
+                .filter(|candidate| equivalent_deep_link_server(candidate, &server))
+                .collect::<Vec<_>>();
+            let configured = gio::Settings::new(APP_ID)
+                .strv("custom-servers")
+                .iter()
+                .map(|candidate| candidate.to_string())
+                .filter(|candidate| equivalent_deep_link_server(candidate, &server))
+                .collect::<Vec<_>>();
+
+            // Prefer the existing topic, then credentials, then configured servers.
+            // Refuse ambiguous aliases rather than silently selecting an account.
+            let mut selected = server.clone();
+            for mut candidates in [matching_topics, matching_accounts, configured, matching_servers] {
+                candidates.sort();
+                candidates.dedup();
+                if candidates.is_empty() {
+                    continue;
+                }
+                if candidates.contains(&server) {
+                    break;
+                }
+                if candidates.len() != 1 {
+                    warn!("Ambiguous existing server identity for ntfy deep link");
+                    return Ok(());
+                }
+                selected = candidates.remove(0);
+                break;
+            }
+            if !this.is_locked() {
+                this.subscribe_from_resolved_deep_link(selected, topic, display_name);
+            }
+            Ok(())
+        });
+    }
+
+    fn subscribe_from_resolved_deep_link(
+        &self,
+        server: String,
+        topic: String,
+        display_name: Option<String>,
+    ) {
         let settings = gio::Settings::new(crate::config::APP_ID);
 
         // Make sure the target server has a visible section in the sidebar.
