@@ -2,7 +2,7 @@ use crate::actor_utils::send_command;
 use anyhow::anyhow;
 use futures::StreamExt;
 use futures::future::join_all;
-use std::{collections::HashMap, future::Future, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 use tokio::{
     select,
     sync::{RwLock, mpsc, oneshot},
@@ -318,19 +318,25 @@ impl NtfyActor {
         Ok(())
     }
 
-    fn listen(
-        &self,
-        sub: models::Subscription,
-    ) -> impl Future<Output = anyhow::Result<SubscriptionHandle>> {
+    async fn listen(&self, sub: models::Subscription) -> anyhow::Result<SubscriptionHandle> {
         let server = sub.server.clone();
         let topic = sub.topic.clone();
+        let key = WatchKey {
+            server: server.clone(),
+            topic: topic.clone(),
+        };
+        // Check before spawning either task, including during startup restoration.
+        let mut handles = self.listener_handles.write().await;
+        if let Some(existing) = handles.get(&key) {
+            return Ok(existing.clone());
+        }
+
         let db_max_message_time = self
             .env
             .db
             .get_last_message_time(&server, &topic)
             .unwrap_or(None)
             .unwrap_or(0);
-
         let since =
             crate::message_repo::compute_listen_since(db_max_message_time, sub.listen_since);
 
@@ -338,20 +344,13 @@ impl NtfyActor {
             http_client: self.env.http_client.clone(),
             credentials: self.env.credentials.clone(),
             keys: self.env.keys.clone(),
-            endpoint: server.clone(),
-            topic: topic.clone(),
+            endpoint: server,
+            topic,
             since,
         });
-        let listener_handles = self.listener_handles.clone();
-        let sub = SubscriptionHandle::new(listener.clone(), sub, &self.env);
-
-        async move {
-            listener_handles
-                .write()
-                .await
-                .insert(WatchKey { server, topic }, sub.clone());
-            Ok(sub)
-        }
+        let sub = SubscriptionHandle::new(listener, sub, &self.env);
+        handles.insert(key, sub.clone());
+        Ok(sub)
     }
 
     async fn refresh_all(&self) -> anyhow::Result<()> {
