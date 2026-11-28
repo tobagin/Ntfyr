@@ -360,7 +360,7 @@ impl NtfyrWindow {
             }
 
             // Subscription::new will use the pipelined client to retrieve info about the subscription
-            let subscription = Subscription::new(sub);
+            let subscription = Subscription::new(sub, &model);
             // We want to still check if there were any errors adding the subscription.
 
             this.attach_sort_trigger(&subscription);
@@ -678,7 +678,7 @@ impl NtfyrWindow {
                 if this.has_subscription(&model.server, &model.topic) {
                     continue;
                 }
-                let sub = Subscription::new(sub);
+                let sub = Subscription::new(sub, &model);
                 this.attach_sort_trigger(&sub);
                 this.imp().subscription_list_model.append(&sub);
             }
