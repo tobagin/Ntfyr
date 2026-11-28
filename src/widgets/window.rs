@@ -18,6 +18,34 @@ use crate::subscription::Subscription;
 use crate::widgets::*;
 use anyhow::Result;
 
+// Compare only HTTP(S) origins; do not collapse distinct base paths or credentials.
+fn equivalent_deep_link_server(candidate: &str, canonical: &str) -> bool {
+    let Ok(url) = url::Url::parse(candidate) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.origin().ascii_serialization() == canonical
+}
+
+#[cfg(test)]
+mod deep_link_identity_tests {
+    use super::equivalent_deep_link_server;
+
+    #[test]
+    fn matches_existing_origin_aliases() {
+        assert!(equivalent_deep_link_server("https://EXAMPLE.COM:443", "https://example.com"));
+        assert!(equivalent_deep_link_server("http://example.com:80/", "http://example.com"));
+        assert!(!equivalent_deep_link_server("http://example.com", "https://example.com"));
+        assert!(!equivalent_deep_link_server("https://example.com:8443", "https://example.com"));
+        assert!(!equivalent_deep_link_server("https://example.com/base", "https://example.com"));
+    }
+}
+
 mod imp {
     use super::*;
 
@@ -348,11 +376,19 @@ impl NtfyrWindow {
     fn add_subscription(&self, sub: models::Subscription) {
         let this = self.clone();
         self.error_boundary().spawn(async move {
-            let sub = this.notifier().subscribe(&sub.server, &sub.topic).await?;
+            let sub = this.notifier().subscribe_model(sub).await?;
             let imp = this.imp();
 
+            // subscribe_model() is idempotent. If the topic was already present,
+            // do not add a second row to the UI model.
+            let model = sub.model().await;
+            if this.has_subscription(&model.server, &model.topic) {
+                this.rebuild_subscription_list();
+                return Ok(());
+            }
+
             // Subscription::new will use the pipelined client to retrieve info about the subscription
-            let subscription = Subscription::new(sub);
+            let subscription = Subscription::new(sub, &model);
             // We want to still check if there were any errors adding the subscription.
 
             this.attach_sort_trigger(&subscription);
@@ -500,6 +536,19 @@ impl NtfyrWindow {
 
             Ok::<_, anyhow::Error>(())
         });
+    }
+
+    fn has_subscription(&self, server: &str, topic: &str) -> bool {
+        let model = &self.imp().subscription_list_model;
+        for i in 0..model.n_items() {
+            if let Some(sub) = model.item(i).and_downcast::<Subscription>()
+                && sub.server() == server
+                && sub.topic() == topic
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn notifier(&self) -> &NtfyHandle {
@@ -678,7 +727,11 @@ impl NtfyrWindow {
             glib::timeout_future_seconds(1).await;
             let list = this.notifier().list_subscriptions().await?;
             for sub in list {
-                let sub = Subscription::new(sub);
+                let model = sub.model().await;
+                if this.has_subscription(&model.server, &model.topic) {
+                    continue;
+                }
+                let sub = Subscription::new(sub, &model);
                 this.attach_sort_trigger(&sub);
                 this.imp().subscription_list_model.append(&sub);
             }
@@ -1176,6 +1229,116 @@ impl NtfyrWindow {
         });
     }
 
+    /// Subscribe to a topic received via an ntfy:// deep link.
+    ///
+    /// The URI itself never carries credentials. Existing credentials for the
+    /// server are picked up by the daemon in the same way as a manually-created
+    /// subscription.
+    pub fn subscribe_from_deep_link(
+        &self,
+        server: String,
+        topic: String,
+        display_name: Option<String>,
+    ) {
+        if self.is_locked() {
+            return;
+        }
+        let this = self.clone();
+        self.error_boundary().spawn(async move {
+            // Restore persisted subscriptions before looking for equivalent identities,
+            // including when the link arrives during a cold start.
+            this.notifier().watch_subscribed().await?;
+            let mut matching_topics = Vec::new();
+            let mut matching_servers = Vec::new();
+            for handle in this.notifier().list_subscriptions().await? {
+                let model = handle.model().await;
+                if equivalent_deep_link_server(&model.server, &server) {
+                    if model.topic == topic {
+                        matching_topics.push(model.server.clone());
+                    }
+                    matching_servers.push(model.server);
+                }
+            }
+            let accounts = this.notifier().list_accounts().await?;
+            let matching_accounts = accounts
+                .into_iter()
+                .map(|account| account.server)
+                .filter(|candidate| equivalent_deep_link_server(candidate, &server))
+                .collect::<Vec<_>>();
+            let configured = gio::Settings::new(APP_ID)
+                .strv("custom-servers")
+                .iter()
+                .map(|candidate| candidate.to_string())
+                .filter(|candidate| equivalent_deep_link_server(candidate, &server))
+                .collect::<Vec<_>>();
+
+            // Prefer the existing topic, then credentials, then configured servers.
+            // Refuse ambiguous aliases rather than silently selecting an account.
+            let mut selected = server.clone();
+            for mut candidates in [matching_topics, matching_accounts, configured, matching_servers] {
+                candidates.sort();
+                candidates.dedup();
+                if candidates.is_empty() {
+                    continue;
+                }
+                if candidates.contains(&server) {
+                    break;
+                }
+                if candidates.len() != 1 {
+                    warn!("Ambiguous existing server identity for ntfy deep link");
+                    return Ok(());
+                }
+                selected = candidates.remove(0);
+                break;
+            }
+            if !this.is_locked() {
+                this.subscribe_from_resolved_deep_link(selected, topic, display_name);
+            }
+            Ok(())
+        });
+    }
+
+    fn subscribe_from_resolved_deep_link(
+        &self,
+        server: String,
+        topic: String,
+        display_name: Option<String>,
+    ) {
+        let settings = gio::Settings::new(crate::config::APP_ID);
+
+        // Make sure the target server has a visible section in the sidebar.
+        if server == "https://ntfy.sh" {
+            let _ = settings.set_boolean("show-default-server", true);
+        } else {
+            let mut servers: Vec<String> = settings
+                .strv("custom-servers")
+                .into_iter()
+                .map(|s| s.to_string())
+                .collect();
+            if !servers.contains(&server) {
+                servers.push(server.clone());
+                let _ = settings.set_strv(
+                    "custom-servers",
+                    servers
+                        .iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .as_slice(),
+                );
+            }
+        }
+
+        let mut builder = models::Subscription::builder(topic).server(server);
+        if let Some(display_name) = display_name {
+            builder = builder.display_name(display_name);
+        }
+
+        match builder.build() {
+            Ok(sub) => self.add_subscription(sub),
+            Err(e) => warn!(error = ?e, "refusing invalid ntfy deep-link subscription"),
+        }
+    }
+
     pub fn on_remove_server_clicked(&self, server: &str) {
         let server = server.to_string();
         let this = self.clone();
@@ -1340,6 +1503,14 @@ impl NtfyrWindow {
                 }
             }
         });
+    }
+
+    pub fn is_locked(&self) -> bool {
+        let imp = self.imp();
+        imp.main_stack
+            .visible_child()
+            .map(|w| w == *imp.lock_view)
+            .unwrap_or(false)
     }
 
     pub fn lock_app(&self) {
