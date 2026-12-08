@@ -49,6 +49,6 @@ modules:
     sources:
       - type: git
         url: https://github.com/tobagin/Ntfyr
-        tag: v0.9.0
-        commit: 0918a9834f7165f789d7c4e3bc92bbc112434890
+        tag: v0.9.1
+        commit: 9e4e792cf70739ece348710714947af07c891c58
       - cargo-sources.json
