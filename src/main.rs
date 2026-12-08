@@ -16,8 +16,10 @@ use self::application::NtfyrApplication;
 use self::config::RESOURCES_FILE;
 
 fn main() -> glib::ExitCode {
-    // Initialize logger
-    tracing_subscriber::fmt::init();
+    // Initialize logger (respects RUST_LOG, defaults to info)
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(env_filter).init();
 
     // Prepare i18n (locale from GSettings, then gettext catalogs)
     i18n::init();

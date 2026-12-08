@@ -244,6 +244,7 @@ impl Subscription {
         let mut url = url::Url::parse(server)?;
         url.path_segments_mut()
             .map_err(|_| url::ParseError::RelativeUrlWithCannotBeABaseBase)?
+            .pop_if_empty()
             .push(topic)
             .push("json");
         url.query_pairs_mut()
@@ -254,6 +255,7 @@ impl Subscription {
         let mut url = url::Url::parse(server)?;
         url.path_segments_mut()
             .map_err(|_| url::ParseError::RelativeUrlWithCannotBeABaseBase)?
+            .pop_if_empty()
             .push(topic)
             .push("auth");
         Ok(url)
@@ -530,5 +532,35 @@ mod markdown_tests {
         let other = r#"{"id":"c","topic":"t","time":1,"event":"message","message":"hi","content_type":"text/plain"}"#;
         let msg: ReceivedMessage = serde_json::from_str(other).unwrap();
         assert!(!msg.is_markdown());
+    }
+
+    #[test]
+    fn build_url_handles_trailing_slashes_and_subpaths() {
+        use super::Subscription;
+
+        for (server, expected) in [
+            (
+                "https://ntfy.example.com",
+                "https://ntfy.example.com/alerts/json?since=0",
+            ),
+            (
+                "https://ntfy.example.com/",
+                "https://ntfy.example.com/alerts/json?since=0",
+            ),
+            (
+                "https://example.com/ntfy",
+                "https://example.com/ntfy/alerts/json?since=0",
+            ),
+            (
+                "https://example.com/ntfy/",
+                "https://example.com/ntfy/alerts/json?since=0",
+            ),
+        ] {
+            let url = Subscription::build_url(server, "alerts", 0).unwrap();
+            assert_eq!(url.as_str(), expected);
+        }
+
+        let auth_url = Subscription::build_auth_url("https://example.com/ntfy/", "alerts").unwrap();
+        assert_eq!(auth_url.as_str(), "https://example.com/ntfy/alerts/auth");
     }
 }

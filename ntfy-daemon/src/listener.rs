@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::{spawn_local, LocalSet};
 use tokio::{
     select,
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
 };
 use tracing::{debug, error, info, warn, Instrument};
 
@@ -63,6 +63,8 @@ pub enum ListenerEvent {
     },
 }
 
+pub const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(Clone)]
 pub struct ListenerConfig {
     pub(crate) http_client: HttpClient,
@@ -71,6 +73,7 @@ pub struct ListenerConfig {
     pub(crate) endpoint: String,
     pub(crate) topic: String,
     pub(crate) since: u64,
+    pub(crate) response_timeout: Duration,
 }
 
 #[derive(Debug)]
@@ -90,8 +93,7 @@ fn topic_request(
     let url = models::Subscription::build_url(endpoint, topic, since)?;
     let mut req = client
         .get(url.as_str())
-        .header("Content-Type", "application/x-ndjson")
-        .header("Transfer-Encoding", "chunked");
+        .header("Accept", "application/x-ndjson");
     if let Some(credential) = credential {
         req = credential.authenticate(req);
     }
@@ -129,7 +131,7 @@ pub struct ListenerActor {
     pub event_tx: async_channel::Sender<ListenerEvent>,
     pub commands_rx: Option<mpsc::Receiver<ListenerCommand>>,
     pub config: ListenerConfig,
-    pub state: ConnectionState,
+    state_tx: watch::Sender<ConnectionState>,
 }
 
 impl ListenerActor {
@@ -137,32 +139,36 @@ impl ListenerActor {
         let span = tracing::info_span!("listener_loop", topic = %self.config.topic);
         async {
             let mut commands_rx = self.commands_rx.take().unwrap();
-            loop {
-                select! {
-                    _ = self.run_supervised_loop() => {
-                        info!("supervised loop ended");
-                        break;
-                    },
-                    cmd = commands_rx.recv() => {
-                        match cmd {
-                            Some(ListenerCommand::Restart) => {
-                                info!("restarting listener");
-                                continue;
-                            }
-                            Some(ListenerCommand::Shutdown) => {
-                                info!("shutting down listener");
-                                break;
-                            }
-                            Some(ListenerCommand::GetState(tx)) => {
-                                debug!("getting listener state");
-                                let state = self.state.clone();
-                                if tx.send(state).is_err() {
-                                    warn!("failed to send state - receiver dropped");
+            let state_rx = self.state_tx.subscribe();
+            'outer: loop {
+                let mut supervised = std::pin::pin!(self.run_supervised_loop());
+                loop {
+                    select! {
+                        _ = &mut supervised => {
+                            info!("supervised loop ended");
+                            break 'outer;
+                        },
+                        cmd = commands_rx.recv() => {
+                            match cmd {
+                                Some(ListenerCommand::Restart) => {
+                                    info!("restarting listener");
+                                    continue 'outer;
                                 }
-                            }
-                            None => {
-                                error!("command channel closed");
-                                break;
+                                Some(ListenerCommand::Shutdown) => {
+                                    info!("shutting down listener");
+                                    break 'outer;
+                                }
+                                Some(ListenerCommand::GetState(tx)) => {
+                                    debug!("getting listener state");
+                                    let state = state_rx.borrow().clone();
+                                    if tx.send(state).is_err() {
+                                        warn!("failed to send state - receiver dropped");
+                                    }
+                                }
+                                None => {
+                                    error!("command channel closed");
+                                    break 'outer;
+                                }
                             }
                         }
                     }
@@ -174,11 +180,11 @@ impl ListenerActor {
     }
 
     async fn set_state(&mut self, state: ConnectionState) {
-        self.state = state.clone();
-        self.event_tx
+        self.state_tx.send_replace(state.clone());
+        let _ = self
+            .event_tx
             .send(ListenerEvent::ConnectionStateChanged(state))
-            .await
-            .unwrap();
+            .await;
     }
     async fn run_supervised_loop(&mut self) {
         let span = tracing::info_span!("supervised_loop");
@@ -236,8 +242,19 @@ impl ListenerActor {
             );
 
             debug!("executing request");
-            let res = self.config.http_client.execute(req?).await?;
+            info!(has_credentials = creds.is_some(), "connecting");
+            let timeout = self.config.response_timeout;
+            let res = tokio::time::timeout(timeout, self.config.http_client.execute(req?))
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "timed out after {}s waiting for response headers from {} (if behind a reverse proxy, disable proxy buffering for /json)",
+                        timeout.as_secs(),
+                        self.config.endpoint
+                    )
+                })??;
             let res = res.error_for_status()?;
+            debug!(status = %res.status(), version = ?res.version(), "received response headers");
             let reader = tokio_util::io::StreamReader::new(
                 res.bytes_stream()
                     .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string())),
@@ -245,52 +262,86 @@ impl ListenerActor {
             let stream = response_lines(reader).await?;
             tokio::pin!(stream);
 
+            // ntfy immediately emits an `open` event on `/<topic>/json`. Waiting for
+            // the first valid line before reporting Connected detects reverse proxies
+            // that send 200 OK headers but buffer the streaming body indefinitely.
+            let first_line = tokio::time::timeout(timeout, stream.next())
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "timed out after {}s waiting for initial stream event from {} (if behind a reverse proxy, disable proxy buffering for /json)",
+                        timeout.as_secs(),
+                        self.config.endpoint
+                    )
+                })?
+                .ok_or_else(|| anyhow::anyhow!("connection closed by server before initial stream event"))??;
+
+            let first_event = self.parse_server_event(&first_line)?;
             self.set_state(ConnectionState::Connected).await;
             info!("connection established");
 
             info!(topic = %&self.config.topic, "listening");
+            if !self.dispatch_event(first_event).await {
+                return Ok(());
+            }
+
             while let Some(msg) = stream.next().await {
                 let msg = msg?;
-
-                let min_msg = serde_json::from_str::<models::MinMessage>(&msg)
-                    .map_err(|e| Error::InvalidMinMessage(msg.to_string(), e))?;
-                self.config.since = min_msg.time.max(self.config.since);
-
-                let event = serde_json::from_str(&msg)
-                    .map_err(|e| Error::InvalidMessage(msg.to_string(), e))?;
-
-                match event {
-                    ServerEvent::Message(mut msg) => {
-                        self.try_decrypt(&mut msg);
-                        debug!(id = %msg.id, "forwarding message");
-                        self.event_tx
-                            .send(ListenerEvent::Message(msg))
-                            .await
-                            .unwrap();
-                    }
-                    ServerEvent::KeepAlive { id, .. } => {
-                        debug!(id = %id, "received keepalive");
-                    }
-                    ServerEvent::Open { id, .. } => {
-                        debug!(id = %id, "received open event");
-                    }
-                    ServerEvent::MessageClear { sequence_id }
-                    | ServerEvent::MessageDelete { sequence_id } => {
-                        debug!(seq_id = %sequence_id, "received clear/delete event");
-                        self.event_tx
-                            .send(ListenerEvent::MessageRemoved {
-                                seq_id: sequence_id,
-                            })
-                            .await
-                            .unwrap();
-                    }
+                let event = self.parse_server_event(&msg)?;
+                if !self.dispatch_event(event).await {
+                    return Ok(());
                 }
             }
 
-            Ok(())
+            // A `/<topic>/json` stream is meant to stay open indefinitely; a clean EOF
+            // (for example, a reverse proxy idle read timeout) must trigger reconnect.
+            Err(anyhow::anyhow!("connection closed by server"))
         }
         .instrument(span)
         .await
+    }
+
+    fn parse_server_event(&mut self, msg: &str) -> anyhow::Result<ServerEvent> {
+        let min_msg = serde_json::from_str::<models::MinMessage>(msg)
+            .map_err(|e| Error::InvalidMinMessage(msg.to_string(), e))?;
+        self.config.since = min_msg.time.max(self.config.since);
+
+        let event =
+            serde_json::from_str(msg).map_err(|e| Error::InvalidMessage(msg.to_string(), e))?;
+        Ok(event)
+    }
+
+    /// Forward a parsed server event to the subscription actor. Returns `false` if
+    /// the receiver was dropped (listener is being torn down).
+    async fn dispatch_event(&self, event: ServerEvent) -> bool {
+        match event {
+            ServerEvent::Message(mut msg) => {
+                self.try_decrypt(&mut msg);
+                debug!(id = %msg.id, "forwarding message");
+                self.event_tx
+                    .send(ListenerEvent::Message(msg))
+                    .await
+                    .is_ok()
+            }
+            ServerEvent::KeepAlive { id, .. } => {
+                debug!(id = %id, "received keepalive");
+                true
+            }
+            ServerEvent::Open { id, .. } => {
+                debug!(id = %id, "received open event");
+                true
+            }
+            ServerEvent::MessageClear { sequence_id }
+            | ServerEvent::MessageDelete { sequence_id } => {
+                debug!(seq_id = %sequence_id, "received clear/delete event");
+                self.event_tx
+                    .send(ListenerEvent::MessageRemoved {
+                        seq_id: sequence_id,
+                    })
+                    .await
+                    .is_ok()
+            }
+        }
     }
 
     fn try_decrypt(&self, msg: &mut models::ReceivedMessage) {
@@ -370,12 +421,14 @@ pub struct ListenerHandle {
     pub events: async_channel::Receiver<ListenerEvent>,
     pub config: ListenerConfig,
     pub commands: mpsc::Sender<ListenerCommand>,
+    state_rx: watch::Receiver<ConnectionState>,
 }
 
 impl ListenerHandle {
     pub fn new(config: ListenerConfig) -> ListenerHandle {
         let (event_tx, event_rx) = async_channel::bounded(64);
         let (commands_tx, commands_rx) = mpsc::channel(1);
+        let (state_tx, state_rx) = watch::channel(ConnectionState::Unitialized);
 
         let config_clone = config.clone();
 
@@ -386,7 +439,7 @@ impl ListenerHandle {
                 event_tx,
                 commands_rx: Some(commands_rx),
                 config: config_clone,
-                state: ConnectionState::Unitialized,
+                state_tx,
             };
 
             this.run_loop().await;
@@ -397,17 +450,12 @@ impl ListenerHandle {
             events: event_rx,
             config,
             commands: commands_tx,
+            state_rx,
         }
     }
 
-    // the response will be sent as an event in self.events
     pub async fn state(&self) -> ConnectionState {
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ListenerCommand::GetState(tx))
-            .await
-            .unwrap();
-        rx.await.unwrap()
+        self.state_rx.borrow().clone()
     }
 }
 
@@ -465,6 +513,7 @@ mod tests {
             endpoint: "http://localhost".to_string(),
             topic: "test".to_string(),
             since: 0,
+            response_timeout: Duration::from_secs(5),
         }
     }
 
@@ -472,69 +521,79 @@ mod tests {
     async fn test_listener_reconnects_on_http_status_500() {
         let local_set = LocalSet::new();
         local_set
-            .spawn_local(async {
+            .run_until(async {
                 let http_client = HttpClient::new_nullable({
                     let url = Subscription::build_url("http://localhost", "test", 0).unwrap();
-                    let nullable = NullableClient::builder()
+                    NullableClient::builder()
                         .text_response(url.clone(), 500, "failed")
-                        .json_response(url, 200, json!({"id":"SLiKI64DOt","time":1635528757,"event":"open","topic":"mytopic"})).unwrap()
-                        .build();
-                    nullable
+                        .json_response(
+                            url,
+                            200,
+                            json!({"id":"SLiKI64DOt","time":1635528757,"event":"open","topic":"mytopic"}),
+                        )
+                        .unwrap()
+                        .build()
                 });
                 let config = test_listener_config(http_client).await;
 
-                let listener = ListenerHandle::new(config.clone());
-                let items: Vec<_> = listener.events.take(3).collect().await;
+                let listener = ListenerHandle::new(config);
+                let items: Vec<_> = listener.events.take(2).collect().await;
 
-                dbg!(&items);
-                assert!(matches!(
-                    &items[..],
-                    &[
-                        ListenerEvent::ConnectionStateChanged(ConnectionState::Unitialized),
-                        ListenerEvent::ConnectionStateChanged(ConnectionState::Reconnecting { .. }),
-                        ListenerEvent::ConnectionStateChanged(ConnectionState::Connected { .. }),
-                    ]
-                ));
-            });
-        local_set.await;
+                assert!(
+                    matches!(
+                        &items[..],
+                        &[
+                            ListenerEvent::ConnectionStateChanged(ConnectionState::Reconnecting { .. }),
+                            ListenerEvent::ConnectionStateChanged(ConnectionState::Connected),
+                        ]
+                    ),
+                    "unexpected events: {items:?}"
+                );
+            })
+            .await;
     }
 
     #[tokio::test]
     async fn test_listener_reconnects_on_invalid_message() {
         let local_set = LocalSet::new();
         local_set
-            .spawn_local(async {
+            .run_until(async {
                 let http_client = HttpClient::new_nullable({
                     let url = Subscription::build_url("http://localhost", "test", 0).unwrap();
-                    let nullable = NullableClient::builder()
-                        .text_response(url.clone(), 200, "invalid message")
-                        .json_response(url, 200, json!({"id":"SLiKI64DOt","time":1635528757,"event":"open","topic":"mytopic"})).unwrap()
-                        .build();
-                    nullable
+                    NullableClient::builder()
+                        .text_response(url.clone(), 200, "invalid message\n")
+                        .json_response(
+                            url,
+                            200,
+                            json!({"id":"SLiKI64DOt","time":1635528757,"event":"open","topic":"mytopic"}),
+                        )
+                        .unwrap()
+                        .build()
                 });
                 let config = test_listener_config(http_client).await;
 
-                let listener = ListenerHandle::new(config.clone());
-                let items: Vec<_> = listener.events.take(3).collect().await;
+                let listener = ListenerHandle::new(config);
+                let items: Vec<_> = listener.events.take(2).collect().await;
 
-                dbg!(&items);
-                assert!(matches!(
-                    &items[..],
-                    &[
-                        ListenerEvent::ConnectionStateChanged(ConnectionState::Unitialized),
-                        ListenerEvent::ConnectionStateChanged(ConnectionState::Reconnecting { .. }),
-                        ListenerEvent::ConnectionStateChanged(ConnectionState::Connected { .. }),
-                    ]
-                ));
-            });
-        local_set.await;
+                assert!(
+                    matches!(
+                        &items[..],
+                        &[
+                            ListenerEvent::ConnectionStateChanged(ConnectionState::Reconnecting { .. }),
+                            ListenerEvent::ConnectionStateChanged(ConnectionState::Connected),
+                        ]
+                    ),
+                    "unexpected events: {items:?}"
+                );
+            })
+            .await;
     }
 
     #[tokio::test]
     async fn test_listener_replays_cached_messages_from_since_zero() {
         let local_set = LocalSet::new();
         local_set
-            .spawn_local(async {
+            .run_until(async {
                 let body = format!(
                     "{}\n{}\n",
                     json!({"id":"open","time":1_700_000_000,"event":"open","topic":"test"}),
@@ -544,28 +603,241 @@ mod tests {
                 let http_client = HttpClient::new_nullable({
                     let url = Subscription::build_url("http://localhost", "test", 0).unwrap();
                     NullableClient::builder()
-                        .text_response(url.clone(), 200, body)
+                        .text_response(url, 200, body)
                         .build()
                 });
                 let config = test_listener_config(http_client).await;
 
                 let listener = ListenerHandle::new(config);
-                let items: Vec<_> = listener.events.take(3).collect().await;
+                let items: Vec<_> = listener.events.take(2).collect().await;
 
-                assert!(matches!(
-                    &items[..],
-                    &[
-                        ListenerEvent::ConnectionStateChanged(ConnectionState::Unitialized),
-                        ListenerEvent::ConnectionStateChanged(ConnectionState::Connected),
-                        ListenerEvent::Message(_),
-                    ]
-                ));
-                if let ListenerEvent::Message(msg) = &items[2] {
+                assert!(
+                    matches!(
+                        &items[..],
+                        &[
+                            ListenerEvent::ConnectionStateChanged(ConnectionState::Connected),
+                            ListenerEvent::Message(_),
+                        ]
+                    ),
+                    "unexpected events: {items:?}"
+                );
+                if let ListenerEvent::Message(msg) = &items[1] {
                     assert_eq!(msg.id, "old1");
                 } else {
                     panic!("expected historical message");
                 }
-            });
-        local_set.await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn test_listener_reconnects_on_clean_eof() {
+        let local_set = LocalSet::new();
+        local_set
+            .run_until(async {
+                let url0 = Subscription::build_url("http://localhost", "test", 0).unwrap();
+                let url1 =
+                    Subscription::build_url("http://localhost", "test", 1_700_000_000).unwrap();
+                let body1 = format!(
+                    "{}\n",
+                    json!({"id":"open1","time":1_700_000_000,"event":"open","topic":"test"}),
+                );
+                let body2 = format!(
+                    "{}\n{}\n",
+                    json!({"id":"open2","time":1_700_000_005,"event":"open","topic":"test"}),
+                    json!({"id":"after_eof","time":1_700_000_006,"event":"message","topic":"test","message":"hi"})
+                );
+
+                let http_client = HttpClient::new_nullable(
+                    NullableClient::builder()
+                        .text_response(url0, 200, body1)
+                        .text_response(url1, 200, body2)
+                        .build(),
+                );
+                let config = test_listener_config(http_client).await;
+
+                let listener = ListenerHandle::new(config);
+                let items: Vec<_> = listener.events.take(4).collect().await;
+
+                assert!(
+                    matches!(
+                        &items[..],
+                        &[
+                            ListenerEvent::ConnectionStateChanged(ConnectionState::Connected),
+                            ListenerEvent::ConnectionStateChanged(ConnectionState::Reconnecting { .. }),
+                            ListenerEvent::ConnectionStateChanged(ConnectionState::Connected),
+                            ListenerEvent::Message(_),
+                        ]
+                    ),
+                    "unexpected events: {items:?}"
+                );
+                if let ListenerEvent::Message(msg) = &items[3] {
+                    assert_eq!(msg.id, "after_eof");
+                } else {
+                    panic!("expected message after EOF reconnect");
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn test_listener_times_out_when_headers_hang() {
+        use tokio::net::TcpListener;
+
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap();
+        // Accept TCP connections and hold them open without sending any bytes.
+        let server_task = tokio::spawn(async move {
+            let mut sockets = Vec::new();
+            if let Ok((sock, _)) = tcp.accept().await {
+                sockets.push(sock);
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+
+        let local_set = LocalSet::new();
+        local_set
+            .run_until(async {
+                let http_client = HttpClient::new(crate::ntfy::build_client().unwrap());
+                let mut config = test_listener_config(http_client).await;
+                config.endpoint = format!("http://{addr}");
+                config.response_timeout = Duration::from_millis(150);
+
+                let listener = ListenerHandle::new(config);
+                let ev = tokio::time::timeout(Duration::from_secs(2), listener.events.recv())
+                    .await
+                    .expect("expected timeout event promptly")
+                    .unwrap();
+                match ev {
+                    ListenerEvent::ConnectionStateChanged(ConnectionState::Reconnecting {
+                        error: Some(err),
+                        ..
+                    }) => {
+                        let msg = err.to_string();
+                        assert!(
+                            msg.contains("timed out"),
+                            "expected timeout error, got: {msg}"
+                        );
+                    }
+                    other => panic!("expected Reconnecting with timeout error, got: {other:?}"),
+                }
+                let _ = listener.commands.send(ListenerCommand::Shutdown).await;
+            })
+            .await;
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn test_listener_times_out_when_stream_body_is_buffered() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = tcp.accept().await {
+                // Send 200 OK headers immediately, then withhold the body (simulating proxy buffering).
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n")
+                    .await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+
+        let local_set = LocalSet::new();
+        local_set
+            .run_until(async {
+                let http_client = HttpClient::new(crate::ntfy::build_client().unwrap());
+                let mut config = test_listener_config(http_client).await;
+                config.endpoint = format!("http://{addr}");
+                config.response_timeout = Duration::from_millis(150);
+
+                let listener = ListenerHandle::new(config);
+                let ev = tokio::time::timeout(Duration::from_secs(2), listener.events.recv())
+                    .await
+                    .expect("expected timeout event promptly")
+                    .unwrap();
+                match ev {
+                    ListenerEvent::ConnectionStateChanged(ConnectionState::Reconnecting {
+                        error: Some(err),
+                        ..
+                    }) => {
+                        let msg = err.to_string();
+                        assert!(
+                            msg.contains("initial stream event"),
+                            "expected initial stream event timeout, got: {msg}"
+                        );
+                    }
+                    other => panic!("expected Reconnecting with timeout error, got: {other:?}"),
+                }
+                let _ = listener.commands.send(ListenerCommand::Shutdown).await;
+            })
+            .await;
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn test_get_state_does_not_cancel_active_connection() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let accepts_clone = accepts.clone();
+        let server_task = tokio::spawn(async move {
+            let mut sockets = Vec::new();
+            while let Ok((mut sock, _)) = tcp.accept().await {
+                accepts_clone.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let line = r#"{"id":"open1","time":1700000000,"event":"open","topic":"test"}"#;
+                let chunk = format!("{:x}\r\n{}\n\r\n", line.len() + 1, line);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n{chunk}"
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                sockets.push(sock);
+            }
+        });
+
+        let local_set = LocalSet::new();
+        local_set
+            .run_until(async {
+                let http_client = HttpClient::new(crate::ntfy::build_client().unwrap());
+                let mut config = test_listener_config(http_client).await;
+                config.endpoint = format!("http://{addr}");
+
+                let listener = ListenerHandle::new(config);
+                let ev = tokio::time::timeout(Duration::from_secs(2), listener.events.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(matches!(
+                    ev,
+                    ListenerEvent::ConnectionStateChanged(ConnectionState::Connected)
+                ));
+
+                // Both handle.state() and ListenerCommand::GetState must not tear down the stream.
+                assert!(matches!(listener.state().await, ConnectionState::Connected));
+                let (tx, rx) = oneshot::channel();
+                listener
+                    .commands
+                    .send(ListenerCommand::GetState(tx))
+                    .await
+                    .unwrap();
+                assert!(matches!(rx.await.unwrap(), ConnectionState::Connected));
+
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert_eq!(accepts.load(Ordering::SeqCst), 1);
+
+                let _ = listener.commands.send(ListenerCommand::Shutdown).await;
+            })
+            .await;
+
+        server_task.abort();
     }
 }

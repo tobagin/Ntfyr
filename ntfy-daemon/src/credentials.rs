@@ -371,7 +371,15 @@ impl Credentials {
         Ok(())
     }
     pub fn get(&self, server: &str) -> Option<Credential> {
-        self.creds.read().unwrap().get(server).cloned()
+        let creds = self.creds.read().unwrap();
+        if let Some(cred) = creds.get(server) {
+            return Some(cred.clone());
+        }
+        let normalized = server.trim_end_matches('/');
+        creds
+            .iter()
+            .find(|(k, _)| k.trim_end_matches('/') == normalized)
+            .map(|(_, v)| v.clone())
     }
     pub fn list_all(&self) -> HashMap<String, Credential> {
         self.creds.read().unwrap().clone()
@@ -484,6 +492,12 @@ mod tests {
         );
         assert_eq!(
             creds.get("https://self.hosted"),
+            Some(Credential::Bearer {
+                token: "tk_secret".into()
+            })
+        );
+        assert_eq!(
+            creds.get("https://self.hosted/"),
             Some(Credential::Bearer {
                 token: "tk_secret".into()
             })

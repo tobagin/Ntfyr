@@ -131,12 +131,20 @@ impl AddServerDialog {
     }
 
     pub fn server_url(&self) -> String {
-        self.imp().widgets.borrow().server_entry.text().to_string()
+        self.imp()
+            .widgets
+            .borrow()
+            .server_entry
+            .text()
+            .trim()
+            .trim_end_matches('/')
+            .to_string()
     }
 
     fn check_input(&self) {
         let w = self.imp().widgets.borrow();
-        let text = w.server_entry.text();
+        let raw = w.server_entry.text();
+        let text = raw.trim();
         let is_valid = text.starts_with("http://") || text.starts_with("https://");
 
         w.add_btn.set_sensitive(is_valid);

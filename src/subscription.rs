@@ -7,7 +7,7 @@ use glib::Properties;
 use glib::subclass::prelude::*;
 use gtk::{gio, glib};
 use ntfy_daemon::{ConnectionState, ListenerEvent, models};
-use tracing::{error, instrument};
+use tracing::{error, info, instrument};
 
 #[repr(u16)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,7 +238,12 @@ impl Subscription {
             ConnectionState::Reconnecting { .. } => Status::Degraded,
         };
         self.imp().status.set(status);
-        dbg!(status);
+        info!(
+            server = %self.server(),
+            topic = %self.topic(),
+            ?status,
+            "subscription status changed"
+        );
         self.notify_status();
     }
 

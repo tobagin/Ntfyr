@@ -22,8 +22,8 @@ const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(240); // 4 minutes
 
 pub fn build_client() -> anyhow::Result<reqwest::Client> {
-    // rustls is configured via the `rustls-native-certs` feature flag in Cargo.toml.
-    // HTTP/2 multiplexing is used automatically when the server supports it.
+    // reqwest 0.13 uses rustls + rustls-platform-verifier (native system roots)
+    // via the `rustls` feature, plus HTTP/2 multiplexing and system proxy support.
     Ok(reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .pool_idle_timeout(TIMEOUT)
@@ -245,11 +245,17 @@ impl NtfyActor {
                 resp_tx,
             } => {
                 let result = self.env.credentials.insert(&server, credential).await;
+                if result.is_ok() {
+                    let _ = self.refresh_server(&server).await;
+                }
                 let _ = resp_tx.send(result);
             }
 
             NtfyCommand::RemoveAccount { server, resp_tx } => {
                 let result = self.env.credentials.delete(&server).await;
+                if result.is_ok() {
+                    let _ = self.refresh_server(&server).await;
+                }
                 let _ = resp_tx.send(result);
             }
 
@@ -347,6 +353,7 @@ impl NtfyActor {
             endpoint: server,
             topic,
             since,
+            response_timeout: crate::DEFAULT_RESPONSE_TIMEOUT,
         });
         let sub = SubscriptionHandle::new(listener, sub, &self.env);
         handles.insert(key, sub.clone());
@@ -359,6 +366,20 @@ impl NtfyActor {
             res = sub.restart().await;
             if res.is_err() {
                 break;
+            }
+        }
+        res
+    }
+
+    async fn refresh_server(&self, server: &str) -> anyhow::Result<()> {
+        let normalized = server.trim_end_matches('/');
+        let mut res = Ok(());
+        for (key, sub) in self.listener_handles.read().await.iter() {
+            if key.server.trim_end_matches('/') == normalized {
+                res = sub.restart().await;
+                if res.is_err() {
+                    break;
+                }
             }
         }
         res
