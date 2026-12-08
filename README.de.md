@@ -13,13 +13,13 @@ Ein nativer [ntfy.sh](https://ntfy.sh/)-Client für den GNOME-Desktop. Entwickel
 
 </div>
 
-## Aktuelles Release: 0.9.0
+## Aktuelles Release: 0.9.1
 
 Auszug der neuesten Änderungen (vollständige Historie in [CHANGELOG.md](CHANGELOG.md)):
 
+- **0.9.1 — Fehlerbehebung** — hängende Verbindungen zu selbstgehosteten ntfy-Servern hinter Reverse-Proxys behoben (HTTP/2-Aushandlung, System-Proxy-Unterstützung, bereinigte `GET`-Header, 30-Sekunden-Timeouts), zuverlässigere Wiederverbindung bei Stream-EOF und Kontowechseln sowie `RUST_LOG`-Unterstützung.
 - **0.9.0 — Funktionsrelease** — native Unterstützung für `ntfy://`-Deep-Links (mit Bestätigungsdialog, HTTP-Warnung und App-Sperre-Schutz), getrennte Menüposition mit Bestätigungsdialog beim Abbestellen sowie aktualisierte Rust-Abhängigkeiten (`ashpd 0.14`, `oo7 0.7`, `rusqlite 0.43`, `zbus 6`).
 - **0.8.0 — Funktionsrelease** — Anmeldung an einem Server mit einem ntfy-Zugriffstoken statt Benutzername und Passwort; Flatpak-Builds nutzen nun die GNOME-51-Laufzeit.
-- **0.7.2 — Fehlerbehebung** — Unified Inbox beachtet nun die Sortierreihenfolge „Absteigend sortieren“.
 - **0.7.1 — Fehlerbehebung** — als Markdown gesendete Benachrichtigungen werden nun gerendert (erkannt über den Content-Type der Nachricht).
 - **0.7.0 — Funktionsrelease** — einzelne Benachrichtigungen löschen, nach Priorität und Tags filtern und ntfy-Benachrichtigungsaktualisierungen unterstützen (aktualisierte Meldungen ersetzen das Original und werden als „Bearbeitet“ markiert).
 - **0.6.2 — Sicherheitsrelease** — Korrekturen aus einem vollständigen Sicherheitsaudit: Escaping von Markdown-Link-URLs, Beschränkung von Aktions-URLs auf http(s) mit Bestätigung, App-Sperre-Prüfungen in konstanter Laufzeit und ein gegen fehlerhafte Serverdaten gehärteter Daemon.

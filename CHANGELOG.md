@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-08
+
+### 🐛 Fixed
+
+- **Private/reverse-proxied server connections (issue #11)**: Enabled `reqwest`'s `http2` and `system-proxy` features (previously omitted by `default-features = false`) so TLS ALPN negotiates HTTP/2 multiplexing, and removed invalid `Content-Type` / `Transfer-Encoding: chunked` headers from bodyless `GET /<topic>/json` requests.
+- **Silent connection hangs**: Added 30-second timeouts for both HTTP response headers and the initial `open` stream event so buffered or stalled reverse proxies surface a clear timeout error instead of hanging indefinitely in `Degraded`.
+- **Listener lifecycle and reconnects**: Reconnect with backoff when a server or proxy cleanly closes an idle stream (EOF) instead of permanently exiting the listener; backed `ListenerHandle::state()` with `tokio::sync::watch` so querying state no longer cancels in-flight connections; fixed retry backoff shift overflow after 63 consecutive retries.
+- **Account changes & server URLs**: Restart matching server listeners immediately when adding or removing an account, normalize trailing slashes in subpath URL building and credential lookups, and trim whitespace/trailing slashes in the Add Server dialog.
+
+### 🔧 Changed
+
+- **Diagnostics**: Enabled `tracing-subscriber`'s `env-filter` feature so `RUST_LOG` works (defaulting to `info`), and replaced `dbg!(status)` with structured `info!` connection and status logs.
+
 ## [0.9.0] - 2026-11-28
 
 ### ✨ Added

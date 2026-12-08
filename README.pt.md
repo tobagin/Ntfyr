@@ -13,13 +13,13 @@ Cliente nativo de [ntfy.sh](https://ntfy.sh/) para o ambiente de trabalho GNOME.
 
 </div>
 
-## Última versão: 0.9.0
+## Última versão: 0.9.1
 
 Destaques recentes (histórico completo em [CHANGELOG.md](CHANGELOG.md)):
 
+- **0.9.1 — correção de erros** — corrigidas as ligações bloqueadas com servidores ntfy auto-hospedados atrás de um proxy inverso (negociação HTTP/2, suporte a proxy do sistema, cabeçalhos `GET` limpos, timeouts de 30 s), reconexão fiável após EOF ou atualização de conta e suporte a `RUST_LOG`.
 - **0.9.0 — versão de funcionalidades** — suporte nativo para ligações profundas `ntfy://` (com diálogo de confirmação, aviso para HTTP não encriptado e proteção do bloqueio da aplicação), separação e confirmação ao cancelar subscrições, e dependências Rust atualizadas (`ashpd 0.14`, `oo7 0.7`, `rusqlite 0.43`, `zbus 6`).
 - **0.8.0 — versão de funcionalidades** — inicie sessão num servidor com um token de acesso do ntfy em vez de utilizador e palavra-passe; as compilações Flatpak passam a usar o runtime GNOME 51.
-- **0.7.2 — correção de erros** — a caixa de entrada unificada agora respeita a ordenação decrescente.
 - **0.7.1 — correção de erros** — as notificações enviadas como Markdown passam a ser renderizadas (detetadas pelo tipo de conteúdo da mensagem).
 - **0.7.0 — versão de funcionalidades** — eliminar notificações individuais, filtrar por prioridade e etiquetas, e suporte às atualizações de notificações do ntfy (as notificações atualizadas substituem a original e são marcadas como «Editado»).
 - **0.6.2 — versão de segurança** — correções de uma auditoria completa: escape de URLs em ligações Markdown, restrição das URLs de ação a http(s) com confirmação, verificações do bloqueio da aplicação em tempo constante e um daemon reforçado contra dados malformados do servidor.

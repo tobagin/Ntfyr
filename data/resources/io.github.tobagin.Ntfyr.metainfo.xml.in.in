@@ -52,6 +52,17 @@
 
   <content_rating type="oars-1.0" />
   <releases>
+    <release version="0.9.1" date="2026-12-08">
+      <description>
+        <p>Bug-fix release.</p>
+        <ul>
+          <li>Fixed hanging connections against reverse-proxied self-hosted ntfy servers by enabling HTTP/2 negotiation, system proxy support, and removing invalid GET request headers.</li>
+          <li>Added response header and initial stream timeouts so stalled proxies report a clear error and reconnect instead of hanging silently.</li>
+          <li>Reconnect automatically on clean stream EOF, stop cancelling in-flight connections when reading listener state, and restart server listeners immediately after updating account credentials.</li>
+          <li>Normalized trailing slashes in subpath server URLs and credential lookups, and enabled RUST_LOG filtering for diagnostics.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.9.0" date="2026-11-28">
       <description>
         <p>Feature release.</p>
