@@ -580,6 +580,8 @@ pub struct Notification {
     /// Stable id for desktop [`NotificationProxy`] (portal): one slot per subscription so new
     /// messages replace the previous portal notification instead of growing shell badge counters.
     pub portal_id: Option<String>,
+    /// URL to open when the notification body is clicked (ntfy `click` field).
+    pub click: Option<String>,
 }
 
 pub trait NotificationProxy: Sync + Send {

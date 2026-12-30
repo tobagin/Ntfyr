@@ -149,6 +149,46 @@ fn is_safe_outbound_url(url: &str) -> bool {
     }
 }
 
+/// Portal action name reported for a click on the notification body. Set as
+/// the `default-action` of every portal notification so backends (e.g. GNOME
+/// Shell) emit `ActionInvoked` with this name instead of only activating the
+/// app.
+const NOTIFICATION_DEFAULT_ACTION: &str = "default";
+
+/// What to do for a desktop notification activation. Decided on the portal
+/// listener task and carried out on the GLib main thread, so it holds only
+/// plain `Send` data.
+enum NotificationActivation {
+    /// Open a URL resolved from the body click or a View button. Still
+    /// validated with [`is_safe_http_url`] before launching.
+    OpenUrl(String),
+    /// Server-defined HTTP button; routed through `handle_message_action`.
+    Http(models::Action),
+    /// Nothing to open: bring the window forward.
+    PresentWindow,
+}
+
+/// Map a portal `ActionInvoked` name (plus the click URL stored for that
+/// notification id) to the activation to perform.
+fn notification_activation(action_name: &str, stored_click: Option<&str>) -> NotificationActivation {
+    let open_or_present = |url: Option<String>| {
+        url.map_or(NotificationActivation::PresentWindow, NotificationActivation::OpenUrl)
+    };
+    // Body click: reported as our `default-action` name, or as an empty /
+    // whitespace-only name by some backends. Never JSON.
+    if action_name.trim().is_empty() || action_name == NOTIFICATION_DEFAULT_ACTION {
+        return open_or_present(models::resolve_activation("", stored_click));
+    }
+    // Buttons carry the serialized `models::Action` as their action name.
+    match serde_json::from_str::<models::Action>(action_name) {
+        Ok(action @ models::Action::Http { .. }) => NotificationActivation::Http(action),
+        Ok(models::Action::View { .. }) => {
+            open_or_present(models::resolve_activation(action_name, stored_click))
+        }
+        _ => NotificationActivation::PresentWindow,
+    }
+}
+
 /// Issue a (user-confirmed) server-defined HTTP action request off the main
 /// thread.
 fn issue_http_action(
@@ -543,6 +583,29 @@ impl NtfyrApplication {
         }
     }
 
+    /// Carry out a desktop notification activation (main thread only).
+    fn handle_notification_activation(&self, activation: NotificationActivation) {
+        match activation {
+            NotificationActivation::Http(action) => self.handle_message_action(action),
+            NotificationActivation::OpenUrl(url) => {
+                // `url` is server-controlled: only hand http(s) URIs to the
+                // external handler, otherwise just present the window.
+                let url = url.trim();
+                if url.is_empty() || !is_safe_http_url(url) {
+                    warn!(url = %url, "refusing to open notification url with non-http(s) scheme");
+                    self.ensure_window_present();
+                    return;
+                }
+                gtk::UriLauncher::new(url).launch(
+                    gtk::Window::NONE,
+                    gio::Cancellable::NONE,
+                    |_| {},
+                );
+            }
+            NotificationActivation::PresentWindow => self.ensure_window_present(),
+        }
+    }
+
     // Sets up keyboard shortcuts
     fn setup_accels(&self) {
         self.set_accels_for_action("app.quit", &["<Control>q"]);
@@ -672,11 +735,63 @@ impl NtfyrApplication {
 
         let (ui_tx, ui_rx) = async_channel::unbounded::<()>();
 
+        // Activations are decided on the portal listener task and carried out
+        // here on the main thread (GTK objects are not `Send`).
+        let (activation_tx, activation_rx) = async_channel::unbounded::<NotificationActivation>();
+
+        // Portal notification_id -> click URL, written by the send loop and
+        // read by the action listener. Never hold the lock across `.await`.
+        let click_urls = Arc::new(std::sync::Mutex::new(models::ClickUrlMap::default()));
+
         let app_weak = self.downgrade();
         glib::MainContext::default().spawn_local(async move {
             while let Ok(_) = ui_rx.recv().await {
                 if let Some(app) = app_weak.upgrade() {
                     app.set_unread(true);
+                }
+            }
+        });
+
+        let app_weak = self.downgrade();
+        glib::MainContext::default().spawn_local(async move {
+            while let Ok(activation) = activation_rx.recv().await {
+                if let Some(app) = app_weak.upgrade() {
+                    app.handle_notification_activation(activation);
+                }
+            }
+        });
+
+        let listener_click_urls = click_urls.clone();
+        crate::async_utils::RUNTIME.spawn(async move {
+            use futures::StreamExt;
+
+            // `NotificationProxy` is not `Clone`; a second proxy shares ashpd's
+            // session connection, so it sees the sender proxy's ActionInvoked.
+            let proxy = match ashpd::desktop::notification::NotificationProxy::new().await {
+                Ok(p) => p,
+                Err(e) => {
+                    error!("Failed to create notification action proxy: {}", e);
+                    return;
+                }
+            };
+            let actions = match proxy.receive_action_invoked().await {
+                Ok(actions) => actions,
+                Err(e) => {
+                    error!("Failed to listen for notification actions: {}", e);
+                    return;
+                }
+            };
+            let mut actions = std::pin::pin!(actions);
+            while let Some(invoked) = actions.next().await {
+                debug!(id = invoked.id(), "notification activated");
+                let stored_click = listener_click_urls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(invoked.id())
+                    .map(str::to_owned);
+                let activation = notification_activation(invoked.name(), stored_click.as_deref());
+                if activation_tx.send(activation).await.is_err() {
+                    break;
                 }
             }
         });
@@ -703,6 +818,9 @@ impl NtfyrApplication {
                 // Build portal notification
                 let mut portal_notif = ashpd::desktop::notification::Notification::new(&n.title);
                 portal_notif = portal_notif.body(n.body.as_str());
+                // Report body clicks as ActionInvoked(NOTIFICATION_DEFAULT_ACTION)
+                // so the listener can open the stored click URL.
+                portal_notif = portal_notif.default_action(NOTIFICATION_DEFAULT_ACTION);
 
                 // Add action buttons
                 for a in n.actions.iter() {
@@ -720,6 +838,12 @@ impl NtfyrApplication {
                 if let Err(e) = proxy.add_notification(&notification_id, portal_notif).await {
                     error!("Failed to send notification via portal: {}", e);
                 } else {
+                    // Record this notification's click URL; `None` clears a
+                    // stale URL left by an earlier notification on a reused id.
+                    click_urls
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .set(notification_id.clone(), n.click.clone());
                     ui_tx.send(()).await.ok();
                 }
             }
