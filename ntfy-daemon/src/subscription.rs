@@ -607,6 +607,7 @@ impl SubscriptionActor {
                     body: msg.display_message().as_deref().unwrap_or("").to_string(),
                     actions: msg.actions.clone(),
                     portal_id,
+                    click: msg.click.clone(),
                 };
 
                 info!(topic=?self.model.topic, "showing notification");

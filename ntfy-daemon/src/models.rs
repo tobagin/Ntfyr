@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::pin::Pin;
 use std::sync::OnceLock;
 
@@ -62,6 +62,10 @@ pub struct ReceivedMessage {
     #[serde(default)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
+    /// URL to open when the notification body is clicked (ntfy `click` field).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub click: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub markdown: Option<bool>,
     /// ntfy flags markdown bodies with `content_type: "text/markdown"`; this is
@@ -415,6 +419,106 @@ pub enum Action {
     },
 }
 
+impl Action {
+    /// URL this action opens or targets, if it has one.
+    pub fn url(&self) -> Option<&str> {
+        match self {
+            Action::View { url, .. } | Action::Http { url, .. } => Some(url),
+            Action::Broadcast { .. } => None,
+        }
+    }
+}
+
+/// Resolve what a notification activation should do.
+///
+/// `action_key` is the portal action key: empty for a click on the
+/// notification body, otherwise the serialized [`Action`] JSON attached to a
+/// button. Returns the URL to open, or `None` when there is nothing to open
+/// and the caller should fall back to presenting the window.
+pub fn resolve_activation(action_key: &str, stored_click: Option<&str>) -> Option<String> {
+    if action_key.is_empty() {
+        return stored_click
+            .filter(|url| !url.is_empty())
+            .map(str::to_string);
+    }
+    serde_json::from_str::<Action>(action_key)
+        .ok()
+        .and_then(|action| action.url().map(str::to_string))
+        .filter(|url| !url.is_empty())
+}
+
+/// Default capacity for [`ClickUrlMap`].
+pub const DEFAULT_CLICK_URL_CAPACITY: usize = 128;
+
+/// Bounded `notification_id -> click URL` map.
+///
+/// Eviction is insertion-order (FIFO): once `capacity` entries are held, the
+/// oldest entry is dropped to make room for a new one. Re-setting an existing
+/// id replaces its value and refreshes its position; setting `None` (or an
+/// empty URL) clears the entry so a stale click URL never outlives the
+/// notification it belonged to.
+#[derive(Clone, Debug)]
+pub struct ClickUrlMap {
+    capacity: usize,
+    entries: HashMap<String, String>,
+    order: VecDeque<String>,
+}
+
+impl ClickUrlMap {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn set(&mut self, id: impl Into<String>, click_url: Option<String>) {
+        let id = id.into();
+        self.remove(&id);
+        let Some(url) = click_url.filter(|url| !url.is_empty()) else {
+            return;
+        };
+        while self.entries.len() >= self.capacity {
+            match self.order.pop_front() {
+                Some(oldest) => {
+                    self.entries.remove(&oldest);
+                }
+                None => break,
+            }
+        }
+        self.order.push_back(id.clone());
+        self.entries.insert(id, url);
+    }
+
+    pub fn get(&self, id: &str) -> Option<&str> {
+        self.entries.get(id).map(String::as_str)
+    }
+
+    pub fn remove(&mut self, id: &str) -> Option<String> {
+        self.order.retain(|key| key != id);
+        self.entries.remove(id)
+    }
+}
+
+impl Default for ClickUrlMap {
+    fn default() -> Self {
+        Self::new(DEFAULT_CLICK_URL_CAPACITY)
+    }
+}
+
 #[derive(Debug, PartialEq, Copy, Clone, Default)]
 pub enum Status {
     #[default]
@@ -476,6 +580,8 @@ pub struct Notification {
     /// Stable id for desktop [`NotificationProxy`] (portal): one slot per subscription so new
     /// messages replace the previous portal notification instead of growing shell badge counters.
     pub portal_id: Option<String>,
+    /// URL to open when the notification body is clicked (ntfy `click` field).
+    pub click: Option<String>,
 }
 
 pub trait NotificationProxy: Sync + Send {
@@ -562,5 +668,114 @@ mod markdown_tests {
 
         let auth_url = Subscription::build_auth_url("https://example.com/ntfy/", "alerts").unwrap();
         assert_eq!(auth_url.as_str(), "https://example.com/ntfy/alerts/auth");
+    }
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::{resolve_activation, ClickUrlMap, ReceivedMessage};
+
+    #[test]
+    fn click_round_trip_is_optional() {
+        let plain = r#"{"id":"a","topic":"t","time":1}"#;
+        let msg: ReceivedMessage = serde_json::from_str(plain).unwrap();
+        assert!(msg.click.is_none());
+        let out = serde_json::to_string(&msg).unwrap();
+        assert!(!out.contains("click"));
+
+        let with_click = r#"{"id":"a","topic":"t","time":1,"click":"https://example.com/x"}"#;
+        let msg: ReceivedMessage = serde_json::from_str(with_click).unwrap();
+        assert_eq!(msg.click.as_deref(), Some("https://example.com/x"));
+        let out = serde_json::to_string(&msg).unwrap();
+        assert!(out.contains(r#""click":"https://example.com/x""#));
+        let back: ReceivedMessage = serde_json::from_str(&out).unwrap();
+        assert_eq!(back.click, msg.click);
+    }
+
+    #[test]
+    fn resolve_activation_uses_stored_click_for_body_click() {
+        assert_eq!(
+            resolve_activation("", Some("https://example.com/body")).as_deref(),
+            Some("https://example.com/body")
+        );
+        assert_eq!(resolve_activation("", None), None);
+        assert_eq!(resolve_activation("", Some("")), None);
+    }
+
+    #[test]
+    fn resolve_activation_parses_action_buttons() {
+        let view = r#"{"action":"view","label":"Open","url":"https://example.com/v"}"#;
+        assert_eq!(
+            resolve_activation(view, Some("https://example.com/body")).as_deref(),
+            Some("https://example.com/v")
+        );
+
+        let http =
+            r#"{"action":"http","label":"Ping","url":"https://example.com/h","method":"POST"}"#;
+        assert_eq!(
+            resolve_activation(http, None).as_deref(),
+            Some("https://example.com/h")
+        );
+
+        let broadcast = r#"{"action":"broadcast","label":"Copy","intent":"copy"}"#;
+        assert_eq!(
+            resolve_activation(broadcast, Some("https://example.com/body")),
+            None
+        );
+
+        assert_eq!(
+            resolve_activation("not json", Some("https://example.com/body")),
+            None
+        );
+        let empty_url = r#"{"action":"view","label":"Open","url":""}"#;
+        assert_eq!(resolve_activation(empty_url, None), None);
+    }
+
+    #[test]
+    fn click_url_map_evicts_oldest_when_full() {
+        let mut map = ClickUrlMap::new(2);
+        map.set("n1", Some("https://example.com/1".to_string()));
+        map.set("n2", Some("https://example.com/2".to_string()));
+        assert_eq!(map.len(), 2);
+
+        map.set("n3", Some("https://example.com/3".to_string()));
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get("n1"), None);
+        assert_eq!(map.get("n2"), Some("https://example.com/2"));
+        assert_eq!(map.get("n3"), Some("https://example.com/3"));
+    }
+
+    #[test]
+    fn click_url_map_replaces_refreshes_and_clears() {
+        let mut map = ClickUrlMap::new(2);
+        map.set("n1", Some("https://example.com/1".to_string()));
+        map.set("n2", Some("https://example.com/2".to_string()));
+        // Re-setting n1 replaces its value and makes it newest, so n2 evicts next.
+        map.set("n1", Some("https://example.com/1b".to_string()));
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get("n1"), Some("https://example.com/1b"));
+
+        map.set("n3", Some("https://example.com/3".to_string()));
+        assert_eq!(map.get("n2"), None);
+        assert_eq!(map.get("n1"), Some("https://example.com/1b"));
+        assert_eq!(map.get("n3"), Some("https://example.com/3"));
+
+        // A message with no click on a reused id clears the stale entry.
+        map.set("n1", None);
+        assert_eq!(map.get("n1"), None);
+        map.set("n3", Some(String::new()));
+        assert_eq!(map.get("n3"), None);
+        assert!(map.is_empty());
+    }
+
+    #[test]
+    fn click_url_map_capacity_is_at_least_one() {
+        let mut map = ClickUrlMap::new(0);
+        assert_eq!(map.capacity(), 1);
+        map.set("a", Some("https://example.com/a".to_string()));
+        map.set("b", Some("https://example.com/b".to_string()));
+        assert_eq!(map.len(), 1);
+        assert_eq!(map.get("a"), None);
+        assert_eq!(map.get("b"), Some("https://example.com/b"));
     }
 }

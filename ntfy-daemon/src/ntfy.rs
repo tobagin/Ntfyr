@@ -354,6 +354,7 @@ impl NtfyActor {
             topic,
             since,
             response_timeout: crate::DEFAULT_RESPONSE_TIMEOUT,
+            inactivity_timeout: crate::DEFAULT_INACTIVITY_TIMEOUT,
         });
         let sub = SubscriptionHandle::new(listener, sub, &self.env);
         handles.insert(key, sub.clone());

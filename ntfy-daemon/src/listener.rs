@@ -65,6 +65,12 @@ pub enum ListenerEvent {
 
 pub const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// ntfy emits a keepalive event every ~45s on an open stream. A stream that
+/// delivers nothing for this long is half-open (NAT dropped the mapping, dead
+/// upstream behind a silent LB) and `stream.next()` would block forever, so we
+/// force the reconnect path. Sized to tolerate ~2 missed keepalives plus jitter.
+pub const DEFAULT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(100);
+
 #[derive(Clone)]
 pub struct ListenerConfig {
     pub(crate) http_client: HttpClient,
@@ -74,6 +80,7 @@ pub struct ListenerConfig {
     pub(crate) topic: String,
     pub(crate) since: u64,
     pub(crate) response_timeout: Duration,
+    pub(crate) inactivity_timeout: Duration,
 }
 
 #[derive(Debug)]
@@ -285,7 +292,17 @@ impl ListenerActor {
                 return Ok(());
             }
 
-            while let Some(msg) = stream.next().await {
+            loop {
+                let next = tokio::time::timeout(self.config.inactivity_timeout, stream.next())
+                    .await
+                    .map_err(|_| {
+                        anyhow::anyhow!(
+                            "stream idle for {}s (no message or keepalive) from {}; forcing reconnect",
+                            self.config.inactivity_timeout.as_secs(),
+                            self.config.endpoint
+                        )
+                    })?;
+                let Some(msg) = next else { break };
                 let msg = msg?;
                 let event = self.parse_server_event(&msg)?;
                 if !self.dispatch_event(event).await {
@@ -514,6 +531,7 @@ mod tests {
             topic: "test".to_string(),
             since: 0,
             response_timeout: Duration::from_secs(5),
+            inactivity_timeout: DEFAULT_INACTIVITY_TIMEOUT,
         }
     }
 
@@ -770,6 +788,68 @@ mod tests {
                         );
                     }
                     other => panic!("expected Reconnecting with timeout error, got: {other:?}"),
+                }
+                let _ = listener.commands.send(ListenerCommand::Shutdown).await;
+            })
+            .await;
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn test_listener_reconnects_when_established_stream_goes_silent() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = tcp.accept().await {
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n")
+                    .await;
+                // Valid `open` event, then silence forever: a half-open stream that
+                // never EOFs and never sends a keepalive.
+                let line =
+                    "{\"id\":\"SLiKI64DOt\",\"time\":1635528757,\"event\":\"open\",\"topic\":\"mytopic\"}\n";
+                let _ = sock
+                    .write_all(format!("{:x}\r\n{}\r\n", line.len(), line).as_bytes())
+                    .await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+
+        let local_set = LocalSet::new();
+        local_set
+            .run_until(async {
+                let http_client = HttpClient::new(crate::ntfy::build_client().unwrap());
+                let mut config = test_listener_config(http_client).await;
+                config.endpoint = format!("http://{addr}");
+                config.inactivity_timeout = Duration::from_millis(150);
+
+                let listener = ListenerHandle::new(config);
+                loop {
+                    let ev = tokio::time::timeout(Duration::from_secs(2), listener.events.recv())
+                        .await
+                        .expect("expected inactivity timeout event promptly")
+                        .unwrap();
+                    match ev {
+                        ListenerEvent::ConnectionStateChanged(ConnectionState::Connected) => {
+                            continue;
+                        }
+                        ListenerEvent::ConnectionStateChanged(ConnectionState::Reconnecting {
+                            error: Some(err),
+                            ..
+                        }) => {
+                            let msg = err.to_string();
+                            assert!(
+                                msg.contains("stream idle"),
+                                "expected stream idle timeout, got: {msg}"
+                            );
+                            break;
+                        }
+                        other => panic!("expected Connected then idle-timeout Reconnecting, got: {other:?}"),
+                    }
                 }
                 let _ = listener.commands.send(ListenerCommand::Shutdown).await;
             })

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'patch-*']
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  daemon:
+    name: GTK-free crate (fmt, tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Start local ntfy server (test_subscribe_and_publish expects http://localhost:8000)
+        run: |
+          curl -sSfL -o ntfy.tar.gz https://github.com/binwiederhier/ntfy/releases/download/v2.38.4/ntfy_2.38.4_linux_amd64.tar.gz
+          # archive root is ntfy_2.38.4_linux_amd64/ — verified via tar -tzf
+          tar -xzf ntfy.tar.gz --strip-components=1 ntfy_2.38.4_linux_amd64/ntfy
+          chmod +x ./ntfy
+          # ntfy CLI flag is --listen-http (verified on v2.38.4: --http-port is rejected)
+          ./ntfy serve --listen-http :8000 >ntfy.log 2>&1 &
+          # /v1/versions is not an ntfy endpoint (verified 404); / serves the web app (200)
+          for i in $(seq 1 20); do curl -sf http://localhost:8000/ >/dev/null && break; sleep 0.5; done
+          curl -sf http://localhost:8000/ -o /dev/null
+      - name: Test ntfy-daemon
+        run: cargo test -p ntfy-daemon
+
+  flatpak:
+    name: Full build + meson tests (GNOME 51 SDK)
+    runs-on: ubuntu-latest
+    # official flathub-infra image: flatpak + flatpak-builder + flathub remote
+    # pre-configured (apt flatpak on stock runner hits polkit/remote-ref issues)
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: ntfyr-development.flatpak
+          manifest-path: packaging/io.github.tobagin.Ntfyr.Devel.yml
+          cache: false
