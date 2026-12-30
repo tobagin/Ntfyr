@@ -834,16 +834,28 @@ impl NtfyrApplication {
                     }
                 }
 
+                // Record this notification's click URL before sending, so an
+                // ActionInvoked emitted before we resume sees the new URL.
+                // `None` clears a stale URL left by an earlier notification on
+                // a reused id. The guard is dropped before the `.await`.
+                let prior_click = {
+                    let mut map = click_urls
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let prior = map.get(&notification_id).map(str::to_owned);
+                    map.set(notification_id.clone(), n.click.clone());
+                    prior
+                };
+
                 // Send via portal
                 if let Err(e) = proxy.add_notification(&notification_id, portal_notif).await {
                     error!("Failed to send notification via portal: {}", e);
-                } else {
-                    // Record this notification's click URL; `None` clears a
-                    // stale URL left by an earlier notification on a reused id.
+                    // Restore the prior entry (removing it if there was none).
                     click_urls
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .set(notification_id.clone(), n.click.clone());
+                        .set(notification_id.clone(), prior_click);
+                } else {
                     ui_tx.send(()).await.ok();
                 }
             }
