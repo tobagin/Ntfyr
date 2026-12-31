@@ -8,9 +8,9 @@ msgstr ""
 "Project-Id-Version: ntfyr\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-06-03 14:26+0500\n"
-"PO-Revision-Date: 2026-06-03 12:17+0500\n"
-"Last-Translator: Automatically generated\n"
-"Language-Team: none\n"
+"PO-Revision-Date: 2026-12-31 17:50+0100\n"
+"Last-Translator: gnacho <hnacho@proton.me>\n"
+"Language-Team: Spanish\n"
 "Language: es\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -86,7 +86,7 @@ msgstr "Añadir cuenta"
 
 #: data/resources/ui/account_dialog.blp:25
 msgid "Enter credentials for this server."
-msgstr "Introduzca las credenciales de este servidor."
+msgstr "Introduce las credenciales de este servidor."
 
 #: data/resources/ui/account_dialog.blp:37
 msgid "Username"
@@ -151,7 +151,7 @@ msgstr "Se requiere autenticación para acceder a sus notificaciones"
 
 #: data/resources/ui/lock_view.blp:28
 msgid "Enter Password"
-msgstr "Introduzca la contraseña"
+msgstr "Introduce la contraseña"
 
 #: data/resources/ui/lock_view.blp:35
 msgid "Unlock"
@@ -176,7 +176,7 @@ msgstr "Preferencias"
 #: data/resources/ui/preferences.blp:13
 #: data/resources/ui/subscription_info_dialog.blp:13
 msgid "General"
-msgstr "Generales"
+msgstr "General"
 
 #: data/resources/ui/preferences.blp:16
 msgid "Language"
@@ -184,7 +184,7 @@ msgstr "Idioma"
 
 #: data/resources/ui/preferences.blp:17
 msgid "Display language for the application"
-msgstr "Idioma de la interfaz"
+msgstr "Idioma de la interfaz de la aplicación"
 
 #: data/resources/ui/preferences.blp:21
 msgid "Sort descending"
@@ -200,7 +200,7 @@ msgstr "Formato de fecha y hora"
 
 #: data/resources/ui/preferences.blp:27
 msgid "Format for message timestamps"
-msgstr "Formato de marcas de tiempo de mensajes"
+msgstr "Formato de las marcas de tiempo de los mensajes"
 
 #: data/resources/ui/preferences.blp:30
 msgid "ISO (2024-11-15 21:58:33)"
@@ -260,7 +260,7 @@ msgstr "Proteger la aplicación con autenticación del sistema."
 
 #: data/resources/ui/preferences.blp:69
 msgid "Require password to open the app"
-msgstr "Requerir contraseña para abrir la aplicación"
+msgstr "Pedir contraseña para abrir la aplicación"
 
 #: data/resources/ui/preferences.blp:73 src/widgets/preferences.rs:327
 msgid "Change Password"
@@ -272,7 +272,7 @@ msgstr "Bloqueo automático"
 
 #: data/resources/ui/preferences.blp:84
 msgid "Automatically lock when inactive"
-msgstr "Bloquear automáticamente al estar inactivo"
+msgstr "Bloquear automáticamente cuando no se use"
 
 #: data/resources/ui/preferences.blp:88
 msgid "Lock Timeout"
@@ -285,7 +285,7 @@ msgstr "Minutos de inactividad antes de bloquear"
 #: data/resources/ui/shortcuts.blp:6
 msgctxt "shortcut window"
 msgid "General"
-msgstr "Generales"
+msgstr "General"
 
 #: data/resources/ui/shortcuts.blp:9
 msgctxt "shortcut window"
@@ -338,7 +338,7 @@ msgstr "Información de suscripción"
 
 #: data/resources/ui/subscription_info_dialog.blp:16
 msgid "Display Name"
-msgstr "Nombre para mostrar"
+msgstr "Nombre visible"
 
 #: data/resources/ui/subscription_info_dialog.blp:20
 #: src/widgets/add_subscription_dialog.rs:93
@@ -420,7 +420,7 @@ msgstr "Ntfyr"
 
 #: data/resources/ui/window.blp:100
 msgid "Subscribe to one topic and start listening for notifications"
-msgstr "Suscríbase a un tema y empiece a recibir notificaciones"
+msgstr "Suscríbete a un tema y empieza a recibir notificaciones"
 
 #: data/resources/ui/window.blp:107 src/widgets/add_subscription_dialog.rs:70
 msgid "Subscribe To Topic"
@@ -452,7 +452,7 @@ msgstr "Enviar mensaje"
 
 #: data/resources/ui/window.blp:208 src/widgets/window.rs:625
 msgid "Unified Inbox"
-msgstr "Bandeja unificada"
+msgstr "Bandeja de entrada unificada"
 
 #: data/resources/ui/window.blp:245
 msgid "_Keyboard Shortcuts"
@@ -476,7 +476,7 @@ msgstr "Salir"
 
 #: src/widgets/add_server_dialog.rs:78
 msgid "Enter the URL of your self-hosted ntfy server."
-msgstr "Introduzca la URL de su servidor ntfy autohospedado."
+msgstr "Introduce la URL de tu servidor ntfy autoalojado."
 
 #: src/widgets/add_server_dialog.rs:86
 msgid "Server URL"
@@ -501,7 +501,7 @@ msgstr "Mensaje avanzado"
 #: src/widgets/advanced_message_dialog.rs:69
 msgid ""
 "Here you can manually build the JSON message you want to POST to this topic"
-msgstr "Aquí puede crear manualmente el mensaje JSON que desea enviar a este tema"
+msgstr "Aquí puedes crear manualmente el mensaje JSON que quieres enviar a este tema"
 
 #: src/widgets/advanced_message_dialog.rs:78
 msgid "JSON"
@@ -549,13 +549,13 @@ msgstr "Enviar"
 
 #: src/widgets/preferences.rs:124
 msgid "Restart required?"
-msgstr "¿Reinicio necesario?"
+msgstr "¿Es necesario reiniciar?"
 
 #: src/widgets/preferences.rs:126
 msgid ""
 "The interface language was changed. Restart the application now to update "
 "all text."
-msgstr "Se cambió el idioma de la interfaz. Reinicie la aplicación ahora para actualizar todos los textos."
+msgstr "Has cambiado el idioma de la interfaz. Reinicia la aplicación ahora para actualizar todos los textos."
 
 #: src/widgets/preferences.rs:130
 msgid "Not now"
@@ -573,11 +573,11 @@ msgstr "¿Desactivar servidor predeterminado?"
 msgid ""
 "You have active topics on ntfy.sh. Disabling the default server will "
 "unsubscribe and remove these topics. This action cannot be undone."
-msgstr "Tiene temas activos en ntfy.sh. Al desactivar el servidor predeterminado se cancelará la suscripción y se eliminarán estos temas. Esta acción no se puede deshacer."
+msgstr "Tienes temas activos en ntfy.sh. Al desactivar el servidor predeterminado se cancelarán las suscripciones y se eliminarán estos temas. Esta acción no se puede deshacer."
 
 #: src/widgets/preferences.rs:251
 msgid "Disable & Purge"
-msgstr "Desactivar y eliminar"
+msgstr "Desactivar y purgar"
 
 #: src/widgets/preferences.rs:329
 msgid "Set App Lock Password"
@@ -585,11 +585,11 @@ msgstr "Establecer contraseña de bloqueo"
 
 #: src/widgets/preferences.rs:332
 msgid "Enter your current password and a new password."
-msgstr "Introduzca su contraseña actual y una nueva."
+msgstr "Introduce tu contraseña actual y una nueva."
 
 #: src/widgets/preferences.rs:334
 msgid "Enter a new password to secure the application."
-msgstr "Introduzca una nueva contraseña para proteger la aplicación."
+msgstr "Introduce una nueva contraseña para proteger la aplicación."
 
 #: src/widgets/preferences.rs:356
 msgid "Current Password"
@@ -613,11 +613,11 @@ msgstr "Las contraseñas no coinciden"
 
 #: src/widgets/preferences.rs:433
 msgid "Empty password not allowed"
-msgstr "No se permite una contraseña vacía"
+msgstr "La contraseña no puede estar vacía"
 
 #: src/widgets/preferences.rs:444
 msgid "Current password incorrect"
-msgstr "Contraseña actual incorrecta"
+msgstr "La contraseña actual no es correcta"
 
 #: src/widgets/window.rs:702
 msgid "Server Actions"
@@ -642,7 +642,7 @@ msgstr "no hay temas añadidos"
 
 #: src/widgets/window.rs:818
 msgid "No topics added, add your first topic"
-msgstr "No hay temas añadidos, añada su primer tema"
+msgstr "No hay temas añadidos, añade tu primer tema"
 
 #: src/widgets/window.rs:1132
 msgid "Server added successfully"
@@ -661,7 +661,7 @@ msgid ""
 "Are you sure you want to remove {}?\n"
 "\n"
 "All subscriptions for this server will also be removed."
-msgstr "¿Seguro que desea eliminar {}?\n\nTambién se eliminarán todas las suscripciones de este servidor."
+msgstr "¿Seguro que quieres eliminar {}?\n\nTambién se eliminarán todas las suscripciones de este servidor."
 
 #: src/widgets/window.rs:1186
 msgid "Remove"
@@ -669,7 +669,7 @@ msgstr "Eliminar"
 
 #: src/widgets/window.rs:1211
 msgid "Default server hidden. You can restore it in Preferences."
-msgstr "Servidor predeterminado oculto. Puede restaurarlo en Preferencias."
+msgstr "Servidor predeterminado oculto. Puedes restaurarlo en Preferencias."
 
 #: src/widgets/window.rs:1250
 msgid "Account added successfully"
@@ -677,7 +677,7 @@ msgstr "Cuenta añadida correctamente"
 
 #: src/widgets/window.rs:1360
 msgid "Warning: No password set for App Lock."
-msgstr "Advertencia: no se ha establecido contraseña para el bloqueo."
+msgstr "Advertencia: no se ha establecido una contraseña para el bloqueo de la aplicación."
 
 #: src/widgets/window.rs:1368
 msgid "Incorrect password"
@@ -685,7 +685,7 @@ msgstr "Contraseña incorrecta"
 
 #: src/application.rs:349
 msgid "Acknowledgements"
-msgstr "Reconocimientos"
+msgstr "Agradecimientos"
 
 #: src/application.rs:336
 msgid "Support Questions"
@@ -693,7 +693,7 @@ msgstr "Preguntas de soporte"
 
 #: src/application.rs:358
 msgid "© 2019-2026 The Ntfyr Team"
-msgstr "© 2019–2026 El equipo de Ntfyr"
+msgstr "© 2019-2026 El equipo de Ntfyr"
 
 #: src/i18n.rs
 msgid "System default"
