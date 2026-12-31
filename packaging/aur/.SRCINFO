@@ -1,0 +1,25 @@
+pkgbase = ntfyr
+	pkgdesc = Linux client for ntfy.sh
+	pkgver = 0.9.1
+	pkgrel = 1
+	url = https://github.com/tobagin/Ntfyr
+	arch = x86_64
+	arch = aarch64
+	license = GPL-3.0-or-later
+	makedepends = meson
+	makedepends = ninja
+	makedepends = blueprint-compiler
+	makedepends = gettext
+	makedepends = pkgconf
+	makedepends = rust
+	makedepends = desktop-file-utils
+	depends = gtk4
+	depends = libadwaita
+	depends = gtksourceview5
+	depends = glib2
+	depends = hicolor-icon-theme
+	options = !lto
+	source = ntfyr-0.9.1.tar.gz::https://github.com/tobagin/Ntfyr/archive/refs/tags/v0.9.1.tar.gz
+	sha256sums = 864840f5cccd26653fa8710d48ba0a2909dbae52a4af5e9410ad01e155c6d4e9
+
+pkgname = ntfyr
