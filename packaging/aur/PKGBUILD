@@ -1,0 +1,27 @@
+# Maintainer: gnacho <hnacho@proton.me>
+pkgname=ntfyr
+pkgver=0.9.1
+pkgrel=1
+pkgdesc="Linux client for ntfy.sh"
+arch=('x86_64' 'aarch64')
+url="https://github.com/tobagin/Ntfyr"
+license=('GPL-3.0-or-later')
+depends=('gtk4' 'libadwaita' 'gtksourceview5' 'glib2' 'hicolor-icon-theme')
+makedepends=('meson' 'ninja' 'blueprint-compiler' 'gettext' 'pkgconf' 'rust' 'desktop-file-utils')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('864840f5cccd26653fa8710d48ba0a2909dbae52a4af5e9410ad01e155c6d4e9')
+# ring and aws-lc-sys C objects fail to link when makepkg injects -flto into CFLAGS
+options=('!lto')
+
+build() {
+  cd "Ntfyr-$pkgver"
+  meson setup build \
+    --prefix=/usr \
+    --buildtype=release
+  meson compile -C build
+}
+
+package() {
+  cd "Ntfyr-$pkgver"
+  DESTDIR="$pkgdir" meson install -C build
+}

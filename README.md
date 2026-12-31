@@ -87,6 +87,22 @@ cd Ntfyr
 ./build.sh --dev
 ```
 
+### Native build (without Flatpak)
+
+Ntfyr also builds directly with meson and cargo:
+
+```bash
+git clone https://github.com/tobagin/Ntfyr.git
+cd Ntfyr
+meson setup build --prefix="$HOME/.local" --buildtype=release
+meson compile -C build
+meson install -C build
+```
+
+On Arch Linux the build dependencies are `meson ninja blueprint-compiler
+pkgconf gettext gtk4 libadwaita gtksourceview5`. An AUR recipe is provided in
+`packaging/aur`.
+
 ## Usage
 
 ### Basic Usage
